@@ -1,6 +1,7 @@
 # Author: Marcos de Castro
 # X/Twitter: @oMarcosdeCastro
-name: Application security
+name: "RepoKeel | VERIFICAÇÃO REAL"
+run-name: "VERIFICAÇÃO REAL | CodeQL | ${{ github.ref_name }}"
 
 on:
   pull_request:

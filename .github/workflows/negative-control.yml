@@ -1,0 +1,39 @@
+# Author: Marcos de Castro
+# X/Twitter: @oMarcosdeCastro
+name: "RepoKeel | TESTE NEGATIVO — bloqueio previsto"
+run-name: "TESTE NEGATIVO | substituição de achado | bloqueio previsto"
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+  security-events: read
+
+jobs:
+  scan:
+    if: github.ref == 'refs/heads/validation/negative-control'
+    uses: omarcosdecastro/repokeel/.github/workflows/repokeel-codeql-job.yml@620d7679c2902fb3f36a3aef0ac9a8fdc480d36e
+    with:
+      # Set true in the protected caller to require the downstream reviewed set.
+      require-reviewed-baseline: true
+    secrets:
+      reviewed-set-sha256: ${{ vars.REPOKEEL_CODEQL_BASELINE_SHA256 }}
+
+  codeql:
+    name: CodeQL JavaScript and TypeScript
+    needs: scan
+    if: ${{ always() }}
+    runs-on: ubuntu-24.04
+    permissions: {}
+    steps:
+      - name: Require a successful analysis job
+        env:
+          SCAN_RESULT: ${{ needs.scan.result }}
+        shell: bash
+        run: |
+          if [[ "$SCAN_RESULT" != success ]]; then
+            echo 'The CodeQL analysis job did not complete successfully.' >&2
+            exit 1
+          fi
