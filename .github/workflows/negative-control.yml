@@ -1,7 +1,9 @@
 # Author: Marcos de Castro
 # X/Twitter: @oMarcosdeCastro
 name: "RepoKeel | TESTE NEGATIVO"
-run-name: "TESTE NEGATIVO | ${{ inputs.scenario }}"
+run-name: >-
+  ${{ (inputs.scenario == 'missing-baseline' || inputs.scenario == 'approved-source')
+      && 'VERMELHO ESPERADO' || 'TESTE NEGATIVO' }} | ${{ inputs.scenario }}
 
 on:
   workflow_dispatch:
