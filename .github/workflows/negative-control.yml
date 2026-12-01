@@ -1,10 +1,19 @@
 # Author: Marcos de Castro
 # X/Twitter: @oMarcosdeCastro
-name: "RepoKeel | TESTE NEGATIVO — bloqueio previsto"
-run-name: "TESTE NEGATIVO | substituição de achado | bloqueio previsto"
+name: "RepoKeel | TESTE NEGATIVO"
+run-name: "TESTE NEGATIVO | ${{ inputs.scenario }}"
 
 on:
   workflow_dispatch:
+    inputs:
+      scenario:
+        description: Negative control scenario
+        type: choice
+        default: replacement
+        options:
+          - replacement
+          - approved-source
+          - missing-baseline
 
 permissions:
   contents: read
@@ -12,28 +21,9 @@ permissions:
   security-events: read
 
 jobs:
-  scan:
-    if: github.ref == 'refs/heads/validation/negative-control'
-    uses: omarcosdecastro/repokeel/.github/workflows/repokeel-codeql-job.yml@620d7679c2902fb3f36a3aef0ac9a8fdc480d36e
+  assertion:
+    uses: ./.github/workflows/negative-control-job.yml
     with:
-      # Set true in the protected caller to require the downstream reviewed set.
-      require-reviewed-baseline: true
+      approved-source: ${{ inputs.scenario == 'approved-source' }}
     secrets:
-      reviewed-set-sha256: ${{ vars.REPOKEEL_CODEQL_BASELINE_SHA256 }}
-
-  codeql:
-    name: CodeQL JavaScript and TypeScript
-    needs: scan
-    if: ${{ always() }}
-    runs-on: ubuntu-24.04
-    permissions: {}
-    steps:
-      - name: Require a successful analysis job
-        env:
-          SCAN_RESULT: ${{ needs.scan.result }}
-        shell: bash
-        run: |
-          if [[ "$SCAN_RESULT" != success ]]; then
-            echo 'The CodeQL analysis job did not complete successfully.' >&2
-            exit 1
-          fi
+      reviewed-set-sha256: ${{ inputs.scenario != 'missing-baseline' && vars.REPOKEEL_CODEQL_BASELINE_SHA256 || '' }}
