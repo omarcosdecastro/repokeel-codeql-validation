@@ -1,0 +1,32 @@
+name: RepoKeel artifact verification
+on:
+  pull_request:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  report:
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: write
+    concurrency:
+      group: repokeel-artifact-${{ github.event.pull_request.number }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: omarcosdecastro/repokeel-codeql-validation@4bbc7aaa7172f7ab76d54d08df77a30791a3fb41
+        id: audit
+        with:
+          publish-pr-artifact: 'true'
+          github-token: ${{ github.token }}
+      - name: Require verified readback
+        env:
+          RESULT: ${{ steps.audit.outputs.pr-artifact-status }}
+        run: test "$RESULT" = verified
