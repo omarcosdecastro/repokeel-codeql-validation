@@ -21,7 +21,7 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha }}
           fetch-depth: 0
           persist-credentials: false
-      - uses: omarcosdecastro/repokeel-codeql-validation@4bbc7aaa7172f7ab76d54d08df77a30791a3fb41
+      - uses: omarcosdecastro/repokeel-codeql-validation@dd7734ebfda73f8b933b43da986383f66fcb833e
         id: audit
         with:
           publish-pr-artifact: 'true'
