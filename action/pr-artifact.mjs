@@ -20,7 +20,8 @@ export async function publishPrArtifact({ env = process.env, fetchImpl = globalT
     if (!path.isAbsolute(env.GITHUB_EVENT_PATH)) throw new Error();
     const file = fs.realpathSync.native(env.GITHUB_EVENT_PATH);
     const stat = fs.statSync(file);
-    if (contains(fs.realpathSync.native(cwd), file) || !stat.isFile() || stat.size > 25 * 1024 * 1024) throw new Error();
+    cwd = fs.realpathSync.native(cwd);
+    if (contains(cwd, file) || !stat.isFile() || stat.size > 25 * 1024 * 1024) throw new Error();
     const { number, pull_request: pr } = JSON.parse(fs.readFileSync(file, 'utf8'));
     const base = pr.base.sha;
     const head = pr.head.sha;

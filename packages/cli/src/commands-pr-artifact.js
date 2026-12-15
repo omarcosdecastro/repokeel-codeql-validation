@@ -70,7 +70,7 @@ export function report({ base, head, cwd }, view) {
     '- Changed files: ' + files, '- Text lines added: ' + added, '- Text lines removed: ' + removed,
     '- Binary files: ' + binary, '- Test paths: ' + tests, '- Workflow paths: ' + workflows, '',
     'No tests were run by this command. This report does not grant approval.'
-  ].join('\n');
+  ].join('\n') + '\n';
 }
 
 export function handlePrArtifact(args) {
@@ -84,7 +84,7 @@ export function handlePrArtifact(args) {
     return 2;
   }
   try {
-    console.log(report(parsed));
+    process.stdout.write(report(parsed));
     return 0;
   } catch {
     console.error('repokeel pr artifact: expected local commits, checked-out head, one merge base and a nonempty diff within limits.');
