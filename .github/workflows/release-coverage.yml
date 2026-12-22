@@ -1,0 +1,47 @@
+# Author: Marcos de Castro
+# X/Twitter: @oMarcosdeCastro
+name: RepoKeel release coverage
+on:
+  schedule:
+    - cron: '23 */3 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+concurrency:
+  group: release-coverage
+  cancel-in-progress: false
+
+jobs:
+  discover:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      statuses: read
+    outputs:
+      jobs: ${{ steps.queue.outputs.jobs }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: python3 -IB scripts/test_releases.py
+      - id: queue
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -IB scripts/releases.py discover
+  validate:
+    needs: discover
+    if: needs.discover.outputs.jobs != '[]'
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        build: ${{ fromJSON(needs.discover.outputs.jobs) }}
+    permissions:
+      contents: read
+      statuses: write
+    uses: ./.github/workflows/coverage-receipt.yml
+    with:
+      build: ${{ toJSON(matrix.build) }}

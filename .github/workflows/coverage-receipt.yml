@@ -1,0 +1,35 @@
+# Author: Marcos de Castro
+# X/Twitter: @oMarcosdeCastro
+name: Verify and record one release
+on:
+  workflow_call:
+    inputs:
+      build:
+        type: string
+        required: true
+permissions:
+  contents: read
+jobs:
+  probe:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/coverage-probe.yml
+    with:
+      sha: ${{ fromJSON(inputs.build).sha }}
+      tag: ${{ fromJSON(inputs.build).tag }}
+  record:
+    needs: probe
+    if: github.ref == 'refs/heads/main' && needs.probe.result == 'success'
+    permissions:
+      contents: read
+      statuses: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - env:
+          BUILD: ${{ inputs.build }}
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -IB scripts/releases.py record
