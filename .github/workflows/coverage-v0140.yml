@@ -1,0 +1,155 @@
+# Author: Marcos de Castro
+# X/Twitter: @oMarcosdeCastro
+name: Verify RepoKeel v0.14.0 scanner coverage
+on:
+  push:
+    branches: [codex/coverage-v0140]
+permissions:
+  contents: read
+
+jobs:
+  coverage:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - name: Prepare synthetic reports outside the checkout
+        id: fixture
+        run: |
+          dir=$(mktemp -d "$RUNNER_TEMP/coverage.XXXXXX")
+          printf 'dir=%s\n' "${dir##*/}" >> "$GITHUB_OUTPUT"
+          node - "$dir" <<'JS'
+          const { writeFileSync, copyFileSync } = require('node:fs');
+          const { randomUUID } = require('node:crypto');
+          process.chdir(process.argv[2]);
+          const write = (name, value) => writeFileSync(name, JSON.stringify(value));
+          const driver = 'Synthetic scanner';
+          const report = file => write(file, { version: '2.1.0', runs: [{
+            tool: { driver: { name: driver } },
+            invocations: [{ executionSuccessful: true }],
+            properties: { canary: ['private', 'marker', randomUUID()].join('-') },
+            results: []
+          }] });
+          report('a.sarif');
+          copyFileSync('a.sarif', 'b.sarif');
+          report('other.sarif');
+          const plan = (name, scanners) => write(name + '.json', { version: 1, scanners });
+          const a = { id: 'scanner-a', driver, report: 'a.sarif' };
+          const b = { id: 'scanner-b', driver, report: 'b.sarif' };
+          plan('duplicate', [a, b]);
+          plan('distinct', [a, { ...b, report: 'other.sarif' }]);
+          plan('mixed', [a, b,
+            { id: 'scanner-c', driver: 'Different scanner', report: 'other.sarif' },
+            { id: 'scanner-d', status: 'failed' },
+            { id: 'scanner-e', status: 'no-input' }
+          ]);
+          JS
+
+      - name: Report duplicate coverage
+        id: duplicate
+        uses: omarcosdecastro/repokeel@9d39a921f9c82d6b178599e50e569fd2595b21bc # v0.14.0
+        with:
+          mode: report
+          scanner-coverage: ${{ steps.fixture.outputs.dir }}/duplicate.json
+      - name: Report distinct coverage
+        id: distinct
+        uses: omarcosdecastro/repokeel@9d39a921f9c82d6b178599e50e569fd2595b21bc # v0.14.0
+        with:
+          mode: report
+          scanner-coverage: ${{ steps.fixture.outputs.dir }}/distinct.json
+      - name: Report mixed coverage
+        id: mixed
+        uses: omarcosdecastro/repokeel@9d39a921f9c82d6b178599e50e569fd2595b21bc # v0.14.0
+        with:
+          mode: report
+          scanner-coverage: ${{ steps.fixture.outputs.dir }}/mixed.json
+      - name: Verify report results
+        env:
+          DUPLICATE: ${{ steps.duplicate.outputs.scanner-coverage-status }}
+          DISTINCT: ${{ steps.distinct.outputs.scanner-coverage-status }}
+          MIXED: ${{ steps.mixed.outputs.scanner-coverage-status }}
+        run: |
+          test "$DUPLICATE" = complete
+          test "$DISTINCT" = complete
+          test "$MIXED" = incomplete
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: omarcosdecastro/repokeel
+          ref: 9d39a921f9c82d6b178599e50e569fd2595b21bc
+          path: release
+          sparse-checkout: |
+            examples/demo-lib
+            action
+            packages
+          persist-credentials: false
+      - name: Enforce duplicate coverage
+        id: positive
+        uses: omarcosdecastro/repokeel@9d39a921f9c82d6b178599e50e569fd2595b21bc # v0.14.0
+        with:
+          path: release/examples/demo-lib
+          mode: enforce
+          scanner-coverage: ${{ steps.fixture.outputs.dir }}/duplicate.json
+      - name: Enforce mixed coverage
+        id: negative
+        continue-on-error: true
+        uses: omarcosdecastro/repokeel@9d39a921f9c82d6b178599e50e569fd2595b21bc # v0.14.0
+        with:
+          path: release/examples/demo-lib
+          mode: enforce
+          scanner-coverage: ${{ steps.fixture.outputs.dir }}/mixed.json
+      - name: Verify enforcement on a clean example
+        env:
+          POSITIVE: ${{ steps.positive.outputs.scanner-coverage-status }}
+          NEGATIVE: ${{ steps.negative.outputs.scanner-coverage-status }}
+          OUTCOME: ${{ steps.negative.outcome }}
+          POSITIVE_COUNTS: ${{ steps.positive.outputs.errors }}/${{ steps.positive.outputs.warnings }}
+          NEGATIVE_COUNTS: ${{ steps.negative.outputs.errors }}/${{ steps.negative.outputs.warnings }}
+        run: |
+          test "$POSITIVE" = complete
+          test "$NEGATIVE" = incomplete
+          test "$OUTCOME" = failure
+          test "$POSITIVE_COUNTS" = 0/0
+          test "$NEGATIVE_COUNTS" = 0/0
+
+      # Status alone cannot distinguish two successful scans from reused reports.
+      - name: Check the release summary and privacy contract
+        env:
+          DIR: ${{ steps.fixture.outputs.dir }}
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/$DIR"
+          for plan in duplicate distinct mixed; do
+            summary=$(mktemp "$root/summary.XXXXXX")
+            output=$(mktemp "$root/output.XXXXXX")
+            env INPUT_MODE=report INPUT_PATH=release/examples/demo-lib \
+              "INPUT_SCANNER-COVERAGE=$DIR/$plan.json" \
+              GITHUB_STEP_SUMMARY="$summary" GITHUB_OUTPUT="$output" \
+              node release/action/audit.mjs > "$root/stdout"
+            if grep -Eqi 'private-marker-|[.]sarif|[0-9a-f]{64}|Synthetic scanner|Different scanner|executionSuccessful' "$summary" "$output" "$root/stdout"; then
+              exit 1
+            fi
+            if [[ "$plan" == distinct ]]; then
+              if grep -q 'Check report assignments' "$summary"; then exit 1; fi
+            else
+              test "$(grep -c 'Check report assignments' "$summary")" = 1
+              grep -Fq 'Check report assignments for (scanner-a, scanner-b).' "$summary"
+            fi
+            if [[ "$plan" == mixed ]]; then
+              grep -Fq 'incomplete | driver-mismatch' "$summary"
+              grep -Fq 'failed | caller-receipt' "$summary"
+              grep -Fq 'no-input | caller-receipt' "$summary"
+            fi
+          done
+
+      - name: Remove synthetic reports
+        if: always()
+        env:
+          DIR: ${{ steps.fixture.outputs.dir }}
+        run: |
+          if [[ "$DIR" =~ ^coverage\.[a-zA-Z0-9]{6}$ ]]; then
+            rm -rf -- "$RUNNER_TEMP/$DIR"
+          fi
