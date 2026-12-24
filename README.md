@@ -14,4 +14,8 @@ GitHub shows **VERIFICAÇÃO REAL** for the regular check. Investigate any failu
 
 The workflow checks up to 16 pending releases per run. It requires a tag that points directly to the published commit on RepoKeel's main history. The read-only job exercises report and enforce modes with synthetic inputs. Byte-identical reports must raise a notice. Distinct reports must not. Only incomplete coverage should block the clean example.
 
+Starting with v0.16.0, the probe also runs `codemap status --json` on temporary projects. It checks exit codes, JSON fields, map freshness and lock privacy. Empty, malformed, oversized or linked maps must fail without printing diagnostics. A missing map must report its absence. The runner discards the CLI output and removes the fixtures.
+
+The combined check uses `repokeel/coverage-codemap/<tag>`. A scanner-only receipt cannot skip this check. Older versions keep their original receipts.
+
 A separate job rechecks the release and records a successful commit status on the fixed validation baseline. Its context names the version and its description binds the release ID to the commit. Failed probes stay pending. A changed identity stops validation. No report is uploaded. Disable the scheduled workflow in Actions to pause checks.

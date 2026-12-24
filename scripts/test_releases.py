@@ -1,6 +1,8 @@
 # Author: Marcos de Castro
 # X/Twitter: @oMarcosdeCastro
 import runpy
+import json
+from subprocess import CompletedProcess
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -14,6 +16,31 @@ receipt = dict(context=module['PREFIX'] + item['tag'], state='success', descript
 
 
 class Releases(unittest.TestCase):
+    def test_contract_upgrade(self):
+        for tag in ['v0.16.0', 'v0.16.1', 'v0.100.0', 'v1.0.0']:
+            release = dict(row, tag_name=tag)
+            old = dict(receipt, context=module['PREFIX'] + tag)
+            new = dict(receipt, context=module['COMBINED'] + tag)
+            self.assertEqual(pending([release], [old]), [module['candidate'](release)])
+            self.assertEqual(pending([release], [old, new]), [])
+            self.assertTrue(pending([release], [old, dict(new, state='failure')]))
+            for record in (old, new):
+                with self.assertRaises(SystemExit):
+                    pending([release], [dict(record, description='drift')])
+
+    def test_reject_false_pass_and_disclosure(self):
+        probe = runpy.run_path(str(Path(__file__).with_name('codemap.py')))
+        expected = dict(repo='.', exists=True, valid=False, stale=True)
+        good = json.dumps(expected).encode()
+        for code, out, err in [(0, good, b''), (1, good, b'diagnostic'),
+                               (1, b'', b''), (1, good + good, b''),
+                               (1, good.replace(b'false', b'0'), b''),
+                               (1, good.replace(b'"."', b'"/example"'), b''),
+                               (1, b'{"repo":"hidden",' + good[1:], b''),
+                               (1, json.dumps(dict(expected, error='detail')).encode(), b'')]:
+            with self.assertRaises(ValueError):
+                probe['validate'](CompletedProcess([], code, out, err), 1, expected)
+
     def test_eligibility(self):
         exclusions = [dict(draft=True), dict(prerelease=True), dict(tag_name='v1.0.0-beta'),
                       dict(tag_name=''), dict(tag_name='v1.0.0\n'), dict(published_at='2025-01-01T00:00:00Z')]

@@ -56,6 +56,11 @@ jobs:
               action.dig("outputs", "scanner-coverage-status")
           '
 
+      - name: Verify codemap status JSON and privacy
+        env:
+          TAG: ${{ inputs.tag }}
+        run: python3 -IB subject/scripts/codemap.py release "$TAG"
+
       - name: Prepare synthetic reports outside the checkout
         id: fixture
         run: |
