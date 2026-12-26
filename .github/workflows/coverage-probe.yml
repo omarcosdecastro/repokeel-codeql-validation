@@ -3,6 +3,10 @@
 name: Verify RepoKeel scanner coverage
 on:
   workflow_call:
+    outputs:
+      proof:
+        description: Release tag and commit exercised by the extended checks
+        value: ${{ jobs.coverage.outputs.proof }}
     inputs:
       sha:
         required: true
@@ -16,6 +20,8 @@ permissions:
 
 jobs:
   coverage:
+    outputs:
+      proof: ${{ steps.contract.outputs.proof }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -60,6 +66,13 @@ jobs:
         env:
           TAG: ${{ inputs.tag }}
         run: python3 -IB subject/scripts/codemap.py release "$TAG"
+
+      - name: Verify PowerShell sharing, scanner guidance and native maps
+        id: contract
+        env:
+          TAG: ${{ inputs.tag }}
+          SHA: ${{ inputs.sha }}
+        run: python3 -IB subject/scripts/release_contract.py release "$TAG" "$SHA"
 
       - name: Prepare synthetic reports outside the checkout
         id: fixture
@@ -166,7 +179,8 @@ jobs:
             env INPUT_MODE=report INPUT_PATH=release/examples/demo-lib \
               "INPUT_SCANNER-COVERAGE=$DIR/$plan.json" \
               GITHUB_STEP_SUMMARY="$summary" GITHUB_OUTPUT="$output" \
-              node release/action/audit.mjs > "$root/stdout"
+              node release/action/audit.mjs > "$root/stdout" 2> "$root/stderr"
+            test ! -s "$root/stderr"
             if grep -Eqi 'private-marker-|[.]sarif|[0-9a-f]{64}|Synthetic scanner|Different scanner|executionSuccessful' "$summary" "$output" "$root/stdout"; then
               exit 1
             fi

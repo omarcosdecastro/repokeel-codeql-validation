@@ -31,5 +31,6 @@ jobs:
           persist-credentials: false
       - env:
           BUILD: ${{ inputs.build }}
+          PROBE_PROOF: ${{ needs.probe.outputs.proof }}
           GH_TOKEN: ${{ github.token }}
         run: python3 -IB scripts/releases.py record

@@ -14,6 +14,9 @@ ANCHOR = 'f61998280ac5f838dad0f4597c2b42035c6c4884'
 START = '2026-12-22T17:38:27Z'
 PREFIX = 'repokeel/coverage/'
 COMBINED = 'repokeel/coverage-codemap/'
+CONTRACT = 'repokeel/release-contract-v18/'
+RUNS = f'https://github.com/{LAB}/actions/runs/'
+RUN_URL = re.compile(re.escape(RUNS) + r'[1-9][0-9]{0,19}')
 TAG = re.compile(r'v(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)')
 SHA = re.compile('[a-f0-9]{40}')
 
@@ -51,10 +54,29 @@ def candidate(row):
     return dict(tag=tag, sha=sha, release=row['id'])
 
 
+def version(tag):
+    require(isinstance(tag, str) and len(tag) <= 65 and TAG.fullmatch(tag))
+    return tuple(map(int, tag[1:].split('.')))
+
+
+def requires_v18(tag):
+    return version(tag) >= (0, 18, 0)
+
+
 def context(tag):
-    require(TAG.fullmatch(tag) and len(tag) <= 65)
-    version = tuple(map(int, tag[1:].split('.')))
-    return (COMBINED if version >= (0, 16, 0) else PREFIX) + tag
+    return (COMBINED if version(tag) >= (0, 16, 0) else PREFIX) + tag
+
+
+def contexts(tag):
+    # Publish the compatibility status last, after the new contract receipt.
+    return (CONTRACT + tag, context(tag)) if requires_v18(tag) else (context(tag),)
+
+
+def trusted(status):
+    creator = status.get('creator')
+    return (isinstance(creator, dict) and creator.get('login') == 'github-actions[bot]'
+            and creator.get('type') == 'Bot'
+            and type(creator.get('id')) is int and creator['id'] == 41898282)
 
 
 def identity(item):
@@ -62,31 +84,38 @@ def identity(item):
 
 
 def pending(releases, receipts):
-    done = {}
+    latest, identities = {}, {}
     for status in receipts:
         key = status['context']
-        if key.startswith((PREFIX, COMBINED)) and status['state'] == 'success':
-            require(done.setdefault(key, status['description']) == status['description'])
+        if not key.startswith((PREFIX, COMBINED, CONTRACT)):
+            continue
+        # The statuses endpoint returns newest first. Never fall back to an older pass.
+        latest.setdefault(key, status)
+        if status['state'] == 'success' and trusted(status):
+            require(identities.setdefault(key, status['description']) == status['description'])
     queue = {}
     for row in releases:
         item = candidate(row)
         if item is None:
             continue
         tag = item['tag']
-        # Preserve the original identity check even during a contract upgrade.
-        if PREFIX + tag in done:
-            require(done[PREFIX + tag] == identity(item))
-        key = context(tag)
-        if key in done:
-            require(done[key] == identity(item))
-        else:
+        # Keep historical identity checks even across contract upgrades.
+        for prefix in (PREFIX, COMBINED, CONTRACT):
+            if prefix + tag in identities:
+                require(identities[prefix + tag] == identity(item))
+        statuses = [latest.get(key, {}) for key in contexts(tag)]
+        done = all(trusted(s) and s['state'] == 'success' for s in statuses)
+        if done and requires_v18(tag):
+            url = statuses[0].get('target_url')
+            done = isinstance(url, str) and RUN_URL.fullmatch(url) and url == statuses[1].get('target_url')
+        if not done:
             require(queue.setdefault(tag, item) == item)
     return list(queue.values())[:16]
 
 
 def verify(item):
     tag, sha = item['tag'], item['sha']
-    require(TAG.fullmatch(tag) and SHA.fullmatch(sha))
+    require(type(item['release']) is int and len(tag) <= 65 and TAG.fullmatch(tag) and SHA.fullmatch(sha))
     require(candidate(api(f'{UPSTREAM}/releases/tags/{tag}')) == item)
     obj = api(f'{UPSTREAM}/git/ref/tags/{tag}')['object']
     require(obj['type'] == 'commit' and obj['sha'] == sha)
@@ -105,14 +134,18 @@ def main(mode):
         print(f'Pending releases: {len(jobs)}')
     elif mode == 'record':
         item = json.loads(os.environ['BUILD'])
+        if requires_v18(item['tag']):
+            require(os.environ.get('PROBE_PROOF') == item['tag'] + '@' + item['sha'])
         verify(item)
-        run = os.environ['GITHUB_RUN_ID']
-        require(run.isdecimal())
-        result = api(f'{LAB}/statuses/{ANCHOR}', '-f', 'state=success',
-                     '-f', 'context=' + context(item['tag']), '-f', 'description=' + identity(item),
-                     '-f', f'target_url=https://github.com/{LAB}/actions/runs/{run}')
-        require(result['state'] == 'success' and result['description'] == identity(item)
-                and result['context'] == context(item['tag']))
+        url = RUNS + os.environ['GITHUB_RUN_ID']
+        require(RUN_URL.fullmatch(url))
+        for key in contexts(item['tag']):
+            result = api(f'{LAB}/statuses/{ANCHOR}', '-f', 'state=success',
+                         '-f', 'context=' + key, '-f', 'description=' + identity(item),
+                         '-f', 'target_url=' + url)
+            require(trusted(result) and result['state'] == 'success'
+                    and result['description'] == identity(item)
+                    and result['context'] == key and result.get('target_url') == url)
         print('Validated ' + item['tag'])
     else:
         raise SystemExit('Unknown operation.')

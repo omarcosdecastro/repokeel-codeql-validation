@@ -16,6 +16,14 @@ The workflow checks up to 16 pending releases per run. It requires a tag that po
 
 Starting with v0.16.0, the probe also runs `codemap status --json` on temporary projects. It checks exit codes, JSON fields, map freshness and lock privacy. Empty, malformed, oversized or linked maps must fail without printing diagnostics. A missing map must report its absence. The runner discards the CLI output and removes the fixtures.
 
-The combined check uses `repokeel/coverage-codemap/<tag>`. A scanner-only receipt cannot skip this check. Older versions keep their original receipts.
+Starting with v0.18.0, the same read-only job also checks three release behaviors.
+
+| Surface | Expected behavior |
+| --- | --- |
+| [PowerShell sharing](https://github.com/omarcosdecastro/repokeel/pull/71) | Strict sharing checks flag downloads piped to expression evaluation and movable references in scripts and modules. Saving a pinned file passes. The test never runs PowerShell or downloads a script. |
+| [Scanner guidance](https://github.com/omarcosdecastro/repokeel/pull/72) | The CLI and Action explain incomplete evidence. Adding a finding leaves public output unchanged. Missing invocations block enforcement. |
+| [Native build maps](https://github.com/omarcosdecastro/repokeel/pull/73) | Root CMake and Bazel files rank above nested packages. The tests check Markdown roles, JSON scores, scope and exclusions in a disposable Git repository. |
+
+The probe captures output privately and emits a tag and SHA only after the new checks pass. The recording job checks that proof before writing statuses. From v0.18.0, discovery requires both `repokeel/release-contract-v18/<tag>` and `repokeel/coverage-codemap/<tag>` from the same Actions run. The latter keeps the published release verifier compatible. Missing or mismatched run links cause a retry. A conflicting release identity stops discovery. Versions before v0.18.0 keep their previous checks.
 
 A separate job rechecks the release and records a successful commit status on the fixed validation baseline. Its context names the version and its description binds the release ID to the commit. Failed probes stay pending. A changed identity stops validation. No report is uploaded. Disable the scheduled workflow in Actions to pause checks.
