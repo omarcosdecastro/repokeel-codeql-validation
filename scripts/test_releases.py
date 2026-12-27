@@ -20,9 +20,62 @@ receipt = dict(context=module['PREFIX'] + item['tag'], state='success',
 release18 = dict(row, tag_name='v0.18.0')
 combined = dict(receipt, context='repokeel/coverage-codemap/v0.18.0')
 contract = dict(receipt, context='repokeel/release-contract-v18/v0.18.0')
+release20 = dict(row, tag_name='v0.20.0')
+sharing20 = dict(receipt, context='repokeel/sharing-v20/v0.20.0')
+contract20 = dict(receipt, context='repokeel/release-contract-v18/v0.20.0')
+combined20 = dict(receipt, context='repokeel/coverage-codemap/v0.20.0')
+triple = [sharing20, contract20, combined20]
 
 
 class Releases(unittest.TestCase):
+    def test_sharing_upgrade_and_backfill(self):
+        for tag in ('v0.19.99', 'v0.20.0', 'v0.100.0', 'v1.0.0'):
+            release = dict(row, tag_name=tag)
+            statuses = [dict(r, context=r['context'].replace('v0.20.0', tag)) for r in triple]
+            expected = [] if tag == 'v0.19.99' else [module['candidate'](release)]
+            self.assertEqual(pending([release], statuses[1:]), expected)
+            self.assertEqual(pending([release], statuses), [])
+        for i in range(3):
+            rest = triple[:i] + triple[i+1:]
+            self.assertEqual(pending([release20], rest), [module['candidate'](release20)])
+            for change in (dict(target_url=url+'1'), dict(creator=None), dict(state='failure')):
+                self.assertTrue(pending([release20], [dict(triple[i], **change)] + triple))
+            with self.assertRaises(SystemExit):
+                pending([release20], triple + [dict(triple[i], description='drift')])
+
+    def test_sharing_proof_is_distinct_and_bound_to_build(self):
+        main = module['main']
+        env = dict(GITHUB_RUN_ID='42', GITHUB_REPOSITORY=module['LAB'],
+                   GITHUB_REF='refs/heads/main', BUILD=json.dumps(module['candidate'](release20)))
+        proof = 'v0.20.0@' + 'a'*40
+        for legacy, sharing in [('', 'sharing-v20:' + proof), (proof, ''), (proof, proof),
+                                (proof, 'sharing-v20:v0.20.1@' + 'a'*40),
+                                (proof, 'sharing-v20:v0.20.0@' + 'b'*40)]:
+            with patch.dict(os.environ, dict(env, PROBE_PROOF=legacy, SHARING_PROOF=sharing), clear=True), \
+                    patch.dict(main.__globals__, api=lambda *_: self.fail('Unexpected API call')):
+                with self.assertRaises(SystemExit):
+                    main('record')
+
+    def test_sharing_rejects_false_pass_and_disclosure(self):
+        probe = runpy.run_path(str(Path(__file__).with_name('sharing.py')))
+        def simulate(pair):
+            responses = iter(pair)
+
+            def command(args, *, stdout, **kwargs):
+                code, data, error = next(responses)
+                stdout.write(data)
+                return CompletedProcess(args, code, None, error)
+            return command
+
+        text, valid = (1, b'blocked', b''), (1, b'{}', b'')
+        bad_channels = [(0, b'{}', b''), (1, b'{}', b'unexpected'),
+                        (1, b'{"leak":"synthetic-value"}', b'')]
+        invalid_json = [(1, data, b'') for data in (b'', b'{', b'{"id":1,"id":2}')]
+        pairs = [(bad, valid) for bad in bad_channels] + [(text, bad) for bad in bad_channels + invalid_json]
+        for pair in pairs:
+            with patch('subprocess.run', side_effect=simulate(pair)), self.assertRaises(ValueError):
+                probe['reports'](Path('release'), Path('fixture'), ['synthetic-value'], 1, 'preflight')
+
     def test_contract_upgrade(self):
         for tag in ['v0.16.0', 'v0.16.1', 'v0.17.9']:
             release = dict(row, tag_name=tag)
@@ -38,12 +91,15 @@ class Releases(unittest.TestCase):
     def test_contract_version(self):
         for tag in ('v0.0.0', 'v0.17.999'):
             self.assertIs(module['requires_v18'](tag), False)
-        for tag in ('v0.18.0', 'v0.100.0', 'v1.0.0'):
+        for tag in ('v0.18.0', 'v0.19.99', 'v0.100.0', 'v1.0.0'):
             self.assertIs(module['requires_v18'](tag), True)
             self.assertEqual(module['context'](tag), 'repokeel/coverage-codemap/' + tag)
             pair = [dict(r, context=r['context'].replace('v0.18.0', tag)) for r in (combined, contract)]
             release = dict(row, tag_name=tag)
             self.assertTrue(pending([release], pair[:1]))
+            if tag in ('v0.100.0', 'v1.0.0'):
+                self.assertTrue(pending([release], pair))
+                pair.append(dict(receipt, context='repokeel/sharing-v20/' + tag))
             self.assertEqual(pending([release], pair), [])
         for tag in ('', None, 'v0.018.0', 'v0.18.0-beta', 'v0.18.' + '9' * 80):
             with self.assertRaises(SystemExit):
@@ -73,12 +129,14 @@ class Releases(unittest.TestCase):
 
     def test_record_roundtrip(self):
         main = module['main']
-        for release, expected in ((row, [receipt]), (release18, [contract, combined])):
+        for release, expected in ((row, [receipt]), (release18, [contract, combined]), (release20, triple)):
             build = module['candidate'](release)
             env = dict(GITHUB_RUN_ID='42', GITHUB_REPOSITORY=module['LAB'],
                        GITHUB_REF='refs/heads/main', BUILD=json.dumps(build))
-            if release == release18:
+            if release in (release18, release20):
                 env['PROBE_PROOF'] = build['tag'] + '@' + build['sha']
+            if release == release20:
+                env['SHARING_PROOF'] = 'sharing-v20:' + env['PROBE_PROOF']
             written = []
 
             def post(path, *args):

@@ -24,6 +24,15 @@ Starting with v0.18.0, the same read-only job also checks three release behavior
 | [Scanner guidance](https://github.com/omarcosdecastro/repokeel/pull/72) | The CLI and Action explain incomplete evidence. Adding a finding leaves public output unchanged. Missing invocations block enforcement. |
 | [Native build maps](https://github.com/omarcosdecastro/repokeel/pull/73) | Root CMake and Bazel files rank above nested packages. The tests check Markdown roles, JSON scores, scope and exclusions in a disposable Git repository. |
 
-The probe captures output privately and emits a tag and SHA only after the new checks pass. The recording job checks that proof before writing statuses. From v0.18.0, discovery requires both `repokeel/release-contract-v18/<tag>` and `repokeel/coverage-codemap/<tag>` from the same Actions run. The latter keeps the published release verifier compatible. Missing or mismatched run links cause a retry. A conflicting release identity stops discovery. Versions before v0.18.0 keep their previous checks.
+Starting with v0.20.0, the probe also exercises two sharing safeguards in temporary Git repositories.
+
+| Surface | Expected behavior |
+| --- | --- |
+| [Git LFS](https://github.com/omarcosdecastro/repokeel/pull/80) | Matching bytes at the right path pass. Missing, malformed or mismatched content triggers a warning and blocks strict checks. The probe checks the working tree, index and HEAD without fetching LFS objects. |
+| [Telemetry credentials](https://github.com/omarcosdecastro/repokeel/pull/81) | Synthetic Grafana, SigNoz and OpenTelemetry Basic and Bearer credentials block sharing. Preflight checks working files. Sharing also checks staged content. Both text and JSON must hide values and credential-shaped filenames. References to environment variables pass. |
+
+The read-only job captures CLI output privately. Each contract emits proof bound to the tag and commit only after its checks pass. The recording job requires both proofs from v0.20.0 onward.
+
+Discovery requires `repokeel/coverage-codemap/<tag>` from v0.16.0, adds `repokeel/release-contract-v18/<tag>` from v0.18.0 and adds `repokeel/sharing-v20/<tag>` from v0.20.0. All required statuses must come from the same Actions run. Missing or mismatched run links cause a retry. A conflicting release identity stops discovery.
 
 A separate job rechecks the release and records a successful commit status on the fixed validation baseline. Its context names the version and its description binds the release ID to the commit. Failed probes stay pending. A changed identity stops validation. No report is uploaded. Disable the scheduled workflow in Actions to pause checks.
