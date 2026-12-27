@@ -7,6 +7,9 @@ on:
       proof:
         description: Release tag and commit exercised by the extended checks
         value: ${{ jobs.coverage.outputs.proof }}
+      sharing:
+        description: Versioned proof for Git LFS coverage and telemetry redaction
+        value: ${{ jobs.coverage.outputs.sharing }}
     inputs:
       sha:
         required: true
@@ -22,6 +25,7 @@ jobs:
   coverage:
     outputs:
       proof: ${{ steps.contract.outputs.proof }}
+      sharing: ${{ steps.sharing.outputs.proof }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -73,6 +77,13 @@ jobs:
           TAG: ${{ inputs.tag }}
           SHA: ${{ inputs.sha }}
         run: python3 -IB subject/scripts/release_contract.py release "$TAG" "$SHA"
+
+      - name: Verify Git LFS coverage and telemetry privacy
+        id: sharing
+        env:
+          TAG: ${{ inputs.tag }}
+          SHA: ${{ inputs.sha }}
+        run: python3 -IB subject/scripts/release_contract.py release "$TAG" "$SHA" --sharing
 
       - name: Prepare synthetic reports outside the checkout
         id: fixture

@@ -15,6 +15,8 @@ START = '2026-12-22T17:38:27Z'
 PREFIX = 'repokeel/coverage/'
 COMBINED = 'repokeel/coverage-codemap/'
 CONTRACT = 'repokeel/release-contract-v18/'
+SHARING = 'repokeel/sharing-v20/'
+PREFIXES = (PREFIX, COMBINED, CONTRACT, SHARING)
 RUNS = f'https://github.com/{LAB}/actions/runs/'
 RUN_URL = re.compile(re.escape(RUNS) + r'[1-9][0-9]{0,19}')
 TAG = re.compile(r'v(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)')
@@ -63,12 +65,18 @@ def requires_v18(tag):
     return version(tag) >= (0, 18, 0)
 
 
+def requires_v20(tag):
+    return version(tag) >= (0, 20, 0)
+
+
 def context(tag):
     return (COMBINED if version(tag) >= (0, 16, 0) else PREFIX) + tag
 
 
 def contexts(tag):
     # Publish the compatibility status last, after the new contract receipt.
+    if requires_v20(tag):
+        return (SHARING + tag, CONTRACT + tag, context(tag))
     return (CONTRACT + tag, context(tag)) if requires_v18(tag) else (context(tag),)
 
 
@@ -87,7 +95,7 @@ def pending(releases, receipts):
     latest, identities = {}, {}
     for status in receipts:
         key = status['context']
-        if not key.startswith((PREFIX, COMBINED, CONTRACT)):
+        if not key.startswith(PREFIXES):
             continue
         # The statuses endpoint returns newest first. Never fall back to an older pass.
         latest.setdefault(key, status)
@@ -100,14 +108,15 @@ def pending(releases, receipts):
             continue
         tag = item['tag']
         # Keep historical identity checks even across contract upgrades.
-        for prefix in (PREFIX, COMBINED, CONTRACT):
+        for prefix in PREFIXES:
             if prefix + tag in identities:
                 require(identities[prefix + tag] == identity(item))
         statuses = [latest.get(key, {}) for key in contexts(tag)]
         done = all(trusted(s) and s['state'] == 'success' for s in statuses)
         if done and requires_v18(tag):
             url = statuses[0].get('target_url')
-            done = isinstance(url, str) and RUN_URL.fullmatch(url) and url == statuses[1].get('target_url')
+            done = (isinstance(url, str) and RUN_URL.fullmatch(url)
+                    and all(s.get('target_url') == url for s in statuses[1:]))
         if not done:
             require(queue.setdefault(tag, item) == item)
     return list(queue.values())[:16]
@@ -135,7 +144,10 @@ def main(mode):
     elif mode == 'record':
         item = json.loads(os.environ['BUILD'])
         if requires_v18(item['tag']):
-            require(os.environ.get('PROBE_PROOF') == item['tag'] + '@' + item['sha'])
+            proof = item['tag'] + '@' + item['sha']
+            require(os.environ.get('PROBE_PROOF') == proof)
+            if requires_v20(item['tag']):
+                require(os.environ.get('SHARING_PROOF') == 'sharing-v20:' + proof)
         verify(item)
         url = RUNS + os.environ['GITHUB_RUN_ID']
         require(RUN_URL.fullmatch(url))

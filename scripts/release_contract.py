@@ -29,11 +29,14 @@ def read(text):
 
 def run(root, code, *args, **env):
     # No credentials or runner command channels pass through to the process under test.
-    process = subprocess.run(args, cwd=root, capture_output=True, timeout=30,
-                             env={'PATH': os.environ['PATH'], 'HOME': str(root),
-                                  'GIT_CONFIG_NOSYSTEM': '1', **env})
-    require(process.returncode == code and not process.stderr)
-    return process.stdout.decode('utf8')
+    # Some CLI failures exit immediately. A pipe can lose buffered JSON on exit.
+    with tempfile.TemporaryFile() as output:
+        process = subprocess.run(args, cwd=root, stdout=output, stderr=subprocess.PIPE, timeout=30,
+                                 env={'PATH': os.environ['PATH'], 'HOME': str(root),
+                                      'GIT_CONFIG_NOSYSTEM': '1', **env})
+        require(process.returncode == code and not process.stderr)
+        output.seek(0)
+        return output.read().decode('utf8')
 
 
 def cli(release, root, code, *args):
@@ -154,19 +157,27 @@ if __name__ == '__main__':
     label = 'version'
     try:
         policy = runpy.run_path(str(Path(__file__).with_name('releases.py')))
-        if not policy['requires_v18'](sys.argv[2]):
+        require(len(sys.argv) == 4 or (len(sys.argv) == 5 and sys.argv[4] == '--sharing'))
+        sharing = len(sys.argv) == 5
+        tag, sha = sys.argv[2:4]
+        if not policy['requires_v20' if sharing else 'requires_v18'](tag):
             sys.exit(0)
         release = Path(sys.argv[1]).resolve(strict=True)
-        tag, sha = sys.argv[2:]
         require(policy['SHA'].fullmatch(sha))
         require(run(release, 0, 'git', 'rev-parse', 'HEAD').strip() == sha)
         require(read((release / 'package.json').read_text())['version'] == tag[1:])
-        for label, probe in [('PowerShell', powershell), ('scanner guidance', scanner), ('native map', maps)]:
+        if sharing:
+            checks = runpy.run_path(str(Path(__file__).with_name('sharing.py')))
+            probes = [('Git LFS', checks['lfs']), ('telemetry', checks['telemetry'])]
+        else:
+            probes = [('PowerShell', powershell), ('scanner guidance', scanner), ('native map', maps)]
+        for label, probe in probes:
             with tempfile.TemporaryDirectory() as tmp:
                 probe(release, Path(tmp).resolve())
             print('PASS ' + label)
         label = 'proof'
         with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
-            print('proof=' + tag + '@' + sha, file=output)
+            prefix = 'sharing-v20:' if sharing else ''
+            print('proof=' + prefix + tag + '@' + sha, file=output)
     except Exception:
         sys.exit('FAIL ' + label + ' contract. Inspect privately.')
