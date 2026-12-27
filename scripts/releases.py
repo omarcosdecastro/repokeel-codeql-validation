@@ -16,7 +16,8 @@ PREFIX = 'repokeel/coverage/'
 COMBINED = 'repokeel/coverage-codemap/'
 CONTRACT = 'repokeel/release-contract-v18/'
 SHARING = 'repokeel/sharing-v20/'
-PREFIXES = (PREFIX, COMBINED, CONTRACT, SHARING)
+PIPELINE = 'repokeel/pipeline-v21/'
+PREFIXES = (PREFIX, COMBINED, CONTRACT, SHARING, PIPELINE)
 RUNS = f'https://github.com/{LAB}/actions/runs/'
 RUN_URL = re.compile(re.escape(RUNS) + r'[1-9][0-9]{0,19}')
 TAG = re.compile(r'v(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)')
@@ -69,12 +70,18 @@ def requires_v20(tag):
     return version(tag) >= (0, 20, 0)
 
 
+def requires_v21(tag):
+    return version(tag) >= (0, 21, 0)
+
+
 def context(tag):
     return (COMBINED if version(tag) >= (0, 16, 0) else PREFIX) + tag
 
 
 def contexts(tag):
     # Publish the compatibility status last, after the new contract receipt.
+    if requires_v21(tag):
+        return (PIPELINE + tag, SHARING + tag, CONTRACT + tag, context(tag))
     if requires_v20(tag):
         return (SHARING + tag, CONTRACT + tag, context(tag))
     return (CONTRACT + tag, context(tag)) if requires_v18(tag) else (context(tag),)
@@ -148,6 +155,8 @@ def main(mode):
             require(os.environ.get('PROBE_PROOF') == proof)
             if requires_v20(item['tag']):
                 require(os.environ.get('SHARING_PROOF') == 'sharing-v20:' + proof)
+            if requires_v21(item['tag']):
+                require(os.environ.get('PIPELINE_PROOF') == 'pipeline-v21:' + proof)
         verify(item)
         url = RUNS + os.environ['GITHUB_RUN_ID']
         require(RUN_URL.fullmatch(url))

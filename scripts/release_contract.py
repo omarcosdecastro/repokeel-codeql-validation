@@ -157,18 +157,26 @@ if __name__ == '__main__':
     label = 'version'
     try:
         policy = runpy.run_path(str(Path(__file__).with_name('releases.py')))
-        require(len(sys.argv) == 4 or (len(sys.argv) == 5 and sys.argv[4] == '--sharing'))
-        sharing = len(sys.argv) == 5
+        require(len(sys.argv) in (4, 5))
+        mode = sys.argv[4] if len(sys.argv) == 5 else 'legacy'
+        required, prefix = {
+            'legacy': ('requires_v18', ''),
+            '--sharing': ('requires_v20', 'sharing-v20:'),
+            '--pipeline': ('requires_v21', 'pipeline-v21:'),
+        }[mode]
         tag, sha = sys.argv[2:4]
-        if not policy['requires_v20' if sharing else 'requires_v18'](tag):
+        if not policy[required](tag):
             sys.exit(0)
         release = Path(sys.argv[1]).resolve(strict=True)
         require(policy['SHA'].fullmatch(sha))
         require(run(release, 0, 'git', 'rev-parse', 'HEAD').strip() == sha)
         require(read((release / 'package.json').read_text())['version'] == tag[1:])
-        if sharing:
+        if mode != 'legacy':
             checks = runpy.run_path(str(Path(__file__).with_name('sharing.py')))
-            probes = [('Git LFS', checks['lfs']), ('telemetry', checks['telemetry'])]
+            if mode == '--pipeline':
+                probes = [('pipeline privacy', checks['pipeline'])]
+            else:
+                probes = [('Git LFS', checks['lfs']), ('telemetry', checks['telemetry'])]
         else:
             probes = [('PowerShell', powershell), ('scanner guidance', scanner), ('native map', maps)]
         for label, probe in probes:
@@ -177,7 +185,6 @@ if __name__ == '__main__':
             print('PASS ' + label)
         label = 'proof'
         with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
-            prefix = 'sharing-v20:' if sharing else ''
             print('proof=' + prefix + tag + '@' + sha, file=output)
     except Exception:
         sys.exit('FAIL ' + label + ' contract. Inspect privately.')

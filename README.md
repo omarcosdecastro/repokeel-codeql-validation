@@ -31,8 +31,10 @@ Starting with v0.20.0, the probe also exercises two sharing safeguards in tempor
 | [Git LFS](https://github.com/omarcosdecastro/repokeel/pull/80) | Matching bytes at the right path pass. Missing, malformed or mismatched content triggers a warning and blocks strict checks. The probe checks the working tree, index and HEAD without fetching LFS objects. |
 | [Telemetry credentials](https://github.com/omarcosdecastro/repokeel/pull/81) | Synthetic Grafana, SigNoz and OpenTelemetry Basic and Bearer credentials block sharing. Preflight checks working files. Sharing also checks staged content. Both text and JSON must hide values and credential-shaped filenames. References to environment variables pass. |
 
-The read-only job captures CLI output privately. Each contract emits proof bound to the tag and commit only after its checks pass. The recording job requires both proofs from v0.20.0 onward.
+From v0.21.0, [pipeline privacy](https://github.com/omarcosdecastro/repokeel/pull/83) checks the default dlt and Streamlit secrets files and the Meltano database, including SQLite journal, WAL and shared memory files. The CLI must block private paths in Git snapshots while allowing public templates and unrelated files. The probe uses disposable files and never connects to a data service.
 
-Discovery requires `repokeel/coverage-codemap/<tag>` from v0.16.0, adds `repokeel/release-contract-v18/<tag>` from v0.18.0 and adds `repokeel/sharing-v20/<tag>` from v0.20.0. All required statuses must come from the same Actions run. Missing or mismatched run links cause a retry. A conflicting release identity stops discovery.
+The read-only job captures CLI output privately. Each contract emits proof bound to the tag and commit only after its checks pass. The recording job requires each applicable proof before writing statuses.
+
+Discovery requires `repokeel/coverage-codemap/<tag>` from v0.16.0, adds `repokeel/release-contract-v18/<tag>` from v0.18.0 and adds `repokeel/sharing-v20/<tag>` from v0.20.0. From v0.21.0, it also requires `repokeel/pipeline-v21/<tag>`. All required statuses must come from the same Actions run. Missing or mismatched run links cause a retry. A conflicting release identity stops discovery.
 
 A separate job rechecks the release and records a successful commit status on the fixed validation baseline. Its context names the version and its description binds the release ID to the commit. Failed probes stay pending. A changed identity stops validation. No report is uploaded. Disable the scheduled workflow in Actions to pause checks.

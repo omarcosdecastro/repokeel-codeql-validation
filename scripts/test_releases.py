@@ -27,9 +27,40 @@ combined20 = dict(receipt, context='repokeel/coverage-codemap/v0.20.0')
 triple = [sharing20, contract20, combined20]
 
 
+release21 = dict(row, tag_name='v0.21.0')
+pipeline = dict(receipt, context='repokeel/pipeline-v21/v0.21.0')
+four = [pipeline] + [dict(r, context=r['context'].replace('v0.20.0', 'v0.21.0')) for r in triple]
+
+
 class Releases(unittest.TestCase):
+    def test_pipeline_backfill(self):
+        for tag in ('v0.21.0', 'v0.100.0', 'v1.0.0'):
+            release = dict(row, tag_name=tag)
+            statuses = [dict(r, context=r['context'].replace('v0.21.0', tag)) for r in four]
+            self.assertEqual(pending([release], statuses), [])
+            for i, status in enumerate(statuses):
+                rest = statuses[:i] + statuses[i+1:]
+                self.assertEqual(pending([release], rest), [module['candidate'](release)])
+                for change in (dict(target_url=url+'1'), dict(creator=None), dict(state='failure')):
+                    self.assertTrue(pending([release], [dict(status, **change)] + statuses))
+                with self.assertRaises(SystemExit):
+                    pending([release], statuses + [dict(status, description='drift')])
+
+    def test_pipeline_proof_required_before_writes(self):
+        main = module['main']
+        proof = 'v0.21.0@' + 'a'*40
+        env = dict(GITHUB_RUN_ID='42', GITHUB_REPOSITORY=module['LAB'], GITHUB_REF='refs/heads/main',
+                   BUILD=json.dumps(module['candidate'](release21)), PROBE_PROOF=proof,
+                   SHARING_PROOF='sharing-v20:' + proof, PIPELINE_PROOF='pipeline-v21:' + proof)
+        for key in ('PROBE_PROOF', 'SHARING_PROOF', 'PIPELINE_PROOF'):
+            for bad in ('', env[key] + 'x', env[key].replace('0.21.', '0.20.'), env[key][:-1] + 'b'):
+                with patch.dict(os.environ, dict(env, **{key: bad}), clear=True), patch.dict(
+                        main.__globals__, api=lambda *_: self.fail('Unexpected API call')):
+                    with self.assertRaises(SystemExit):
+                        main('record')
+
     def test_sharing_upgrade_and_backfill(self):
-        for tag in ('v0.19.99', 'v0.20.0', 'v0.100.0', 'v1.0.0'):
+        for tag in ('v0.19.99', 'v0.20.0', 'v0.20.999'):
             release = dict(row, tag_name=tag)
             statuses = [dict(r, context=r['context'].replace('v0.20.0', tag)) for r in triple]
             expected = [] if tag == 'v0.19.99' else [module['candidate'](release)]
@@ -100,6 +131,8 @@ class Releases(unittest.TestCase):
             if tag in ('v0.100.0', 'v1.0.0'):
                 self.assertTrue(pending([release], pair))
                 pair.append(dict(receipt, context='repokeel/sharing-v20/' + tag))
+                self.assertTrue(pending([release], pair))
+                pair.append(dict(receipt, context='repokeel/pipeline-v21/' + tag))
             self.assertEqual(pending([release], pair), [])
         for tag in ('', None, 'v0.018.0', 'v0.18.0-beta', 'v0.18.' + '9' * 80):
             with self.assertRaises(SystemExit):
@@ -129,14 +162,16 @@ class Releases(unittest.TestCase):
 
     def test_record_roundtrip(self):
         main = module['main']
-        for release, expected in ((row, [receipt]), (release18, [contract, combined]), (release20, triple)):
+        for release, expected in ((row, [receipt]), (release18, [contract, combined]), (release20, triple), (release21, four)):
             build = module['candidate'](release)
             env = dict(GITHUB_RUN_ID='42', GITHUB_REPOSITORY=module['LAB'],
                        GITHUB_REF='refs/heads/main', BUILD=json.dumps(build))
-            if release in (release18, release20):
+            if release in (release18, release20, release21):
                 env['PROBE_PROOF'] = build['tag'] + '@' + build['sha']
-            if release == release20:
+            if release in (release20, release21):
                 env['SHARING_PROOF'] = 'sharing-v20:' + env['PROBE_PROOF']
+            if release == release21:
+                env['PIPELINE_PROOF'] = 'pipeline-v21:' + env['PROBE_PROOF']
             written = []
 
             def post(path, *args):

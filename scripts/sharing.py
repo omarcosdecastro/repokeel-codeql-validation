@@ -180,3 +180,63 @@ def telemetry(release, root):
     (root / 'llms.txt').write_text('# Demo\n\n> A sample project.\n\n## Docs\n\n- [Guide](' + bearer + '.md)\n')
     share(1, 'index', link=True)
     preflight([])
+
+
+def pipeline(release, root):
+    git = fixture(root)
+    marker = 'synthetic-pipeline-value'
+    names = ['.dlt/secrets.toml', '.streamlit/secrets.toml']
+    names.extend('.meltano/meltano.db' + suffix for suffix in ('', '-journal', '-wal', '-shm'))
+
+    def put(name, data):
+        file = root / name
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_bytes(data)
+
+    def check(expected=(), source='working tree'):
+        args = () if expected else ('--strict',)
+        text, report = reports(release, root, [marker], int(bool(expected)), 'share', 'check', *args)
+        rule = 'SHARE_PRIVATE_FILE'
+        hits = [f for f in report['findings'] if f['id'] == rule or f['severity'] == 'error']
+        require(len(expected) == text.count(rule) == text.count('ERROR') == len(hits))
+        require(sorted(f['evidencePath'] for f in hits) == sorted(expected))
+        for finding in hits:
+            require(finding['id'] == rule and finding['severity'] == 'error')
+            require(finding['message'] == f'First in {source}.')
+            require(finding['message'] in text and finding['evidencePath'] in text)
+
+    for name in [
+        '.dlt/config.toml', '.streamlit/config.toml', 'secrets.toml', 'docs/secrets.toml',
+        '.dlt/secrets.toml.example', '.streamlit/secrets.toml.template', 'other.dlt/secrets.toml',
+        '.streamlit/examples/secrets.toml', 'other.meltano/meltano.db', '.meltano/meltano.db-wal.bak',
+        '.meltano/meltano.db-old', '.meltano/other.db', 'meltano.db',
+    ]:
+        put(name, marker.encode())
+    check()
+
+    # The CLI groups private paths by rule and reports only the first path.
+    upper = 'portable/.DLT/SECRETS.TOML'
+    put(upper, marker.encode())
+    check([upper])
+    (root / upper).unlink()
+    ignore = root / '.gitignore'
+    for name in names:
+        nested = 'apps/demo/' + name
+        for path, data in [(name, b''), (nested, b'[broken\n' + marker.encode()),
+                           (nested, marker.encode() * 50000)]:
+            put(path, data)
+            check([path])
+            (root / path).unlink()
+
+        ignore.write_text('.dlt/\n.streamlit/\n.meltano/\n')
+        header = 'SQLite format 3\0' if '.meltano/' in name else '[demo]\nvalue = '
+        put(nested, (header + '"' + marker + '"').encode())
+        check()
+        git('add', '-f', '--', nested)
+        (root / nested).unlink()
+        check([nested], 'index')
+        git('commit', '-qm', 'Synthetic pipeline snapshot')
+        git('rm', '--cached', '--', nested)
+        check([nested], 'HEAD')
+        git('commit', '-qm', 'Clear synthetic snapshot')
+        ignore.unlink()
