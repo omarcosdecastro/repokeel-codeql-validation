@@ -33,8 +33,20 @@ Starting with v0.20.0, the probe also exercises two sharing safeguards in tempor
 
 From v0.21.0, [pipeline privacy](https://github.com/omarcosdecastro/repokeel/pull/83) checks the default dlt and Streamlit secrets files and the Meltano database, including SQLite journal, WAL and shared memory files. The CLI must block private paths in Git snapshots while allowing public templates and unrelated files. The probe uses disposable files and never connects to a data service.
 
+From v0.22.0, the [map snapshot check](https://github.com/omarcosdecastro/repokeel/pull/87) repeats a query after HEAD moves. The pinned query must return the original paths. The default query must follow HEAD. The probe checks SHA-1 and SHA-256 repositories, rejected IDs, path exclusions and read-only behavior. It also checks Windmill and Trigger.dev rankings and GitHub Actions precedence.
+
 The read-only job captures CLI output privately. Each contract emits proof bound to the tag and commit only after its checks pass. The recording job requires each applicable proof before writing statuses.
 
-Discovery requires `repokeel/coverage-codemap/<tag>` from v0.16.0, adds `repokeel/release-contract-v18/<tag>` from v0.18.0 and adds `repokeel/sharing-v20/<tag>` from v0.20.0. From v0.21.0, it also requires `repokeel/pipeline-v21/<tag>`. All required statuses must come from the same Actions run. Missing or mismatched run links cause a retry. A conflicting release identity stops discovery.
+Discovery adds one required status at each version below. Replace `<tag>` with the full release tag, including the leading `v`.
+
+| From | Additional status |
+| --- | --- |
+| v0.16.0 | `repokeel/coverage-codemap/<tag>` |
+| v0.18.0 | `repokeel/release-contract-v18/<tag>` |
+| v0.20.0 | `repokeel/sharing-v20/<tag>` |
+| v0.21.0 | `repokeel/pipeline-v21/<tag>` |
+| v0.22.0 | `repokeel/map-snapshot-v22/<tag>` |
+
+From v0.18.0, all required statuses must come from one Actions run. From v0.22.0, the five statuses also need distinct IDs. A release with only the four earlier receipts runs through the complete set again. A conflicting release identity stops discovery.
 
 A separate job rechecks the release and records a successful commit status on the fixed validation baseline. Its context names the version and its description binds the release ID to the commit. Failed probes stay pending. A changed identity stops validation. No report is uploaded. Disable the scheduled workflow in Actions to pause checks.
