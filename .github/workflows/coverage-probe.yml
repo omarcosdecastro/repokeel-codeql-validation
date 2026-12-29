@@ -13,6 +13,9 @@ on:
       pipeline:
         description: Versioned proof for private pipeline files
         value: ${{ jobs.coverage.outputs.pipeline }}
+      snapshot:
+        description: Versioned proof for pinned map queries and workflow configuration ranking
+        value: ${{ jobs.coverage.outputs.snapshot }}
     inputs:
       sha:
         required: true
@@ -30,6 +33,7 @@ jobs:
       proof: ${{ steps.contract.outputs.proof }}
       sharing: ${{ steps.sharing.outputs.proof }}
       pipeline: ${{ steps.pipeline.outputs.proof }}
+      snapshot: ${{ steps.snapshot.outputs.proof }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -95,6 +99,13 @@ jobs:
           TAG: ${{ inputs.tag }}
           SHA: ${{ inputs.sha }}
         run: python3 -IB subject/scripts/release_contract.py release "$TAG" "$SHA" --pipeline
+
+      - name: Verify pinned map snapshots and workflow configuration ranking
+        id: snapshot
+        env:
+          TAG: ${{ inputs.tag }}
+          SHA: ${{ inputs.sha }}
+        run: python3 -IB subject/scripts/release_contract.py release "$TAG" "$SHA" --map
 
       - name: Prepare synthetic reports outside the checkout
         id: fixture

@@ -27,20 +27,25 @@ def read(text):
     return json.loads(text, object_pairs_hook=unique)
 
 
-def run(root, code, *args, **env):
+def run(root, code, *args, expected_stderr=False, **env):
     # No credentials or runner command channels pass through to the process under test.
     # Some CLI failures exit immediately. A pipe can lose buffered JSON on exit.
-    with tempfile.TemporaryFile() as output:
-        process = subprocess.run(args, cwd=root, stdout=output, stderr=subprocess.PIPE, timeout=30,
+    with tempfile.TemporaryFile() as output, tempfile.TemporaryFile() as errors:
+        process = subprocess.run(args, cwd=root, stdout=output, stderr=errors, timeout=30,
                                  env={'PATH': os.environ['PATH'], 'HOME': str(root),
                                       'GIT_CONFIG_NOSYSTEM': '1', **env})
-        require(process.returncode == code and not process.stderr)
-        output.seek(0)
-        return output.read().decode('utf8')
+        selected, silent = (errors, output) if expected_stderr else (output, errors)
+        require(process.returncode == code and silent.seek(0, os.SEEK_END) == 0)
+        limit = 1024 * 1024
+        size = selected.seek(0, os.SEEK_END)
+        require(size <= limit and (not expected_stderr or size > 0))
+        selected.seek(0)
+        return selected.read(limit).decode('utf8')
 
 
-def cli(release, root, code, *args):
-    output = run(root, code, 'node', release / 'packages/cli/bin/repokeel.js', *args)
+def cli(release, root, code, *args, expected_stderr=False):
+    output = run(root, code, 'node', release / 'packages/cli/bin/repokeel.js', *args,
+                 expected_stderr=expected_stderr)
     require(str(root) not in output and MARK not in output and str(release) not in output)
     return output
 
@@ -163,6 +168,7 @@ if __name__ == '__main__':
             'legacy': ('requires_v18', ''),
             '--sharing': ('requires_v20', 'sharing-v20:'),
             '--pipeline': ('requires_v21', 'pipeline-v21:'),
+            '--map': ('requires_v22', 'map-snapshot-v22:'),
         }[mode]
         tag, sha = sys.argv[2:4]
         if not policy[required](tag):
@@ -171,7 +177,10 @@ if __name__ == '__main__':
         require(policy['SHA'].fullmatch(sha))
         require(run(release, 0, 'git', 'rev-parse', 'HEAD').strip() == sha)
         require(read((release / 'package.json').read_text())['version'] == tag[1:])
-        if mode != 'legacy':
+        if mode == '--map':
+            checks = runpy.run_path(str(Path(__file__).with_name('map_snapshot.py')))
+            probes = [('map snapshots', checks['snapshots'])]
+        elif mode != 'legacy':
             checks = runpy.run_path(str(Path(__file__).with_name('sharing.py')))
             if mode == '--pipeline':
                 probes = [('pipeline privacy', checks['pipeline'])]

@@ -1,0 +1,7 @@
+# Keep local scanner output and Python caches out of validation changes.
+*.sarif
+*.sarif.json
+*.sarif.gz
+*.sarif.json.gz
+__pycache__/
+*.pyc

@@ -30,13 +30,18 @@ triple = [sharing20, contract20, combined20]
 release21 = dict(row, tag_name='v0.21.0')
 pipeline = dict(receipt, context='repokeel/pipeline-v21/v0.21.0')
 four = [pipeline] + [dict(r, context=r['context'].replace('v0.20.0', 'v0.21.0')) for r in triple]
+release22 = dict(row, tag_name='v0.22.0')
+snapshot = dict(receipt, context='repokeel/map-snapshot-v22/v0.22.0')
+five = [snapshot] + [dict(r, context=r['context'].replace('v0.21.0', 'v0.22.0')) for r in four]
 
 
 class Releases(unittest.TestCase):
-    def test_pipeline_backfill(self):
-        for tag in ('v0.21.0', 'v0.100.0', 'v1.0.0'):
+    def test_pipeline_and_map_backfill(self):
+        for tag in ('v0.21.0', 'v0.21.99', 'v0.22.0', 'v0.100.0', 'v1.0.0'):
             release = dict(row, tag_name=tag)
-            statuses = [dict(r, context=r['context'].replace('v0.21.0', tag)) for r in four]
+            required = four if tag.startswith('v0.21.') else five
+            statuses = [dict(r, id=i, context=r['context'].rsplit('/', 1)[0] + '/' + tag)
+                        for i, r in enumerate(required, 1)]
             self.assertEqual(pending([release], statuses), [])
             for i, status in enumerate(statuses):
                 rest = statuses[:i] + statuses[i+1:]
@@ -45,6 +50,40 @@ class Releases(unittest.TestCase):
                     self.assertTrue(pending([release], [dict(status, **change)] + statuses))
                 with self.assertRaises(SystemExit):
                     pending([release], statuses + [dict(status, description='drift')])
+
+    def test_snapshot_receipts_have_distinct_ids_and_one_run(self):
+        records = [dict(s, id=i) for i, s in enumerate(five, 1)]
+        for change in (dict(id=2), dict(id=None), dict(id=True), dict(id=0),
+                       dict(target_url=url+'1'), dict(state='pending'), dict(creator=None)):
+            self.assertTrue(pending([release22], [dict(records[0], **change)] + records))
+        self.assertEqual(pending([release22], records + [dict(records[0], state='failure')]), [])
+
+    def test_snapshot_proof_required_before_writes(self):
+        main = module['main']
+        proof = 'v0.22.0@' + 'a'*40
+        env = dict(GITHUB_RUN_ID='42', GITHUB_REPOSITORY=module['LAB'], GITHUB_REF='refs/heads/main',
+                   BUILD=json.dumps(module['candidate'](release22)), PROBE_PROOF=proof,
+                   SHARING_PROOF='sharing-v20:' + proof, PIPELINE_PROOF='pipeline-v21:' + proof,
+                   MAP_PROOF='map-snapshot-v22:' + proof)
+        for key in ('PROBE_PROOF', 'SHARING_PROOF', 'PIPELINE_PROOF', 'MAP_PROOF'):
+            for bad in (None, '', 'other:' + proof, env[key] + 'x', env[key].replace('0.22.', '0.21.'), env[key][:-1] + 'b'):
+                invalid = env.copy()
+                if bad is None:
+                    del invalid[key]
+                else:
+                    invalid[key] = bad
+                with patch.dict(os.environ, invalid, clear=True), patch.dict(
+                        main.__globals__, api=lambda *_: self.fail('Unexpected API call')):
+                    with self.assertRaises(SystemExit):
+                        main('record')
+
+        # Stop at the second response if GitHub repeats the first status ID.
+        answers = iter(dict(s, id=1) for s in five[:2])
+        with patch.dict(os.environ, env, clear=True), patch.dict(
+                main.__globals__, api=lambda *_: next(answers), verify=lambda _: None):
+            with self.assertRaises(SystemExit):
+                main('record')
+            self.assertIsNone(next(answers, None))
 
     def test_pipeline_proof_required_before_writes(self):
         main = module['main']
@@ -92,10 +131,11 @@ class Releases(unittest.TestCase):
         def simulate(pair):
             responses = iter(pair)
 
-            def command(args, *, stdout, **kwargs):
+            def command(args, *, stdout, stderr, **kwargs):
                 code, data, error = next(responses)
                 stdout.write(data)
-                return CompletedProcess(args, code, None, error)
+                stderr.write(error)
+                return CompletedProcess(args, code)
             return command
 
         text, valid = (1, b'blocked', b''), (1, b'{}', b'')
@@ -106,6 +146,27 @@ class Releases(unittest.TestCase):
         for pair in pairs:
             with patch('subprocess.run', side_effect=simulate(pair)), self.assertRaises(ValueError):
                 probe['reports'](Path('release'), Path('fixture'), ['synthetic-value'], 1, 'preflight')
+
+    def test_private_error_channel(self):
+        probe = runpy.run_path(str(Path(__file__).with_name('release_contract.py')))
+
+        def check(code=2, out=b'', err=b'{"error":"invalid"}'):
+            def command(args, *, stdout, stderr, env, **kwargs):
+                self.assertNotIn('GITHUB_OUTPUT', env)
+                self.assertNotIn('GH_TOKEN', env)
+                stdout.write(out)
+                stderr.write(err)
+                return CompletedProcess(args, code)
+
+            with patch('subprocess.run', side_effect=command):
+                return probe['cli'](Path('release'), Path('fixture'), 2, 'map', expected_stderr=True)
+
+        self.assertEqual(check(), '{"error":"invalid"}')
+        for change in (dict(code=0), dict(out=b'unexpected'), dict(err=b''),
+                       dict(err=b'fixture'), dict(err=b'release'), dict(err=b'\xff'),
+                       dict(err=probe['MARK'].encode()), dict(err=b'x' * (2 ** 20 + 1))):
+            with self.assertRaises(ValueError):
+                check(**change)
 
     def test_contract_upgrade(self):
         for tag in ['v0.16.0', 'v0.16.1', 'v0.17.9']:
@@ -133,6 +194,9 @@ class Releases(unittest.TestCase):
                 pair.append(dict(receipt, context='repokeel/sharing-v20/' + tag))
                 self.assertTrue(pending([release], pair))
                 pair.append(dict(receipt, context='repokeel/pipeline-v21/' + tag))
+                self.assertTrue(pending([release], pair))
+                pair.append(dict(receipt, context='repokeel/map-snapshot-v22/' + tag))
+                pair = [dict(r, id=i) for i, r in enumerate(pair, 1)]
             self.assertEqual(pending([release], pair), [])
         for tag in ('', None, 'v0.018.0', 'v0.18.0-beta', 'v0.18.' + '9' * 80):
             with self.assertRaises(SystemExit):
@@ -162,27 +226,31 @@ class Releases(unittest.TestCase):
 
     def test_record_roundtrip(self):
         main = module['main']
-        for release, expected in ((row, [receipt]), (release18, [contract, combined]), (release20, triple), (release21, four)):
+        for release, expected in ((row, [receipt]), (release18, [contract, combined]), (release20, triple),
+                                  (release21, four), (release22, five)):
             build = module['candidate'](release)
             env = dict(GITHUB_RUN_ID='42', GITHUB_REPOSITORY=module['LAB'],
                        GITHUB_REF='refs/heads/main', BUILD=json.dumps(build))
-            if release in (release18, release20, release21):
+            if release in (release18, release20, release21, release22):
                 env['PROBE_PROOF'] = build['tag'] + '@' + build['sha']
-            if release in (release20, release21):
+            if release in (release20, release21, release22):
                 env['SHARING_PROOF'] = 'sharing-v20:' + env['PROBE_PROOF']
-            if release == release21:
+            if release in (release21, release22):
                 env['PIPELINE_PROOF'] = 'pipeline-v21:' + env['PROBE_PROOF']
+            if release == release22:
+                env['MAP_PROOF'] = 'map-snapshot-v22:' + env['PROBE_PROOF']
             written = []
 
             def post(path, *args):
                 self.assertEqual(path, module['LAB'] + '/statuses/' + module['ANCHOR'])
                 result = dict(field.split('=', 1) for field in args[1::2])
-                written.append(dict(result, creator=bot))
+                written.append(dict(result, creator=bot, id=len(written)+1))
                 return written[-1]
 
             with patch.dict(os.environ, env), patch('builtins.print'), \
                     patch.dict(main.__globals__, api=post, verify=lambda _: None):
                 main('record')
+                expected = [dict(r, id=i) for i, r in enumerate(expected, 1)]
                 self.assertEqual(written, expected)
                 self.assertEqual(pending([release], written), [])
                 self.assertTrue(pending([release], written[:-1]))
@@ -250,7 +318,9 @@ class Releases(unittest.TestCase):
                 pending([dict(row, **change)], [receipt])
 
     def test_record_requires_integer_release_id(self):
-        for bad in (True, 1.0):
+        for bad in (True, 1.0, 0, -1):
+            with self.assertRaises(SystemExit):
+                module['candidate'](dict(release22, id=bad))
             with patch.dict(verify.__globals__, api=lambda *_: self.fail('unexpected API call')):
                 with self.assertRaises(SystemExit):
                     verify(dict(item, release=bad))

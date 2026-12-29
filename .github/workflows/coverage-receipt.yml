@@ -34,5 +34,6 @@ jobs:
           PROBE_PROOF: ${{ needs.probe.outputs.proof }}
           SHARING_PROOF: ${{ needs.probe.outputs.sharing }}
           PIPELINE_PROOF: ${{ needs.probe.outputs.pipeline }}
+          MAP_PROOF: ${{ needs.probe.outputs.snapshot }}
           GH_TOKEN: ${{ github.token }}
         run: python3 -IB scripts/releases.py record
