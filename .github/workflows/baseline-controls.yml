@@ -1,0 +1,25 @@
+name: Actions baseline controls
+on:
+  pull_request:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  controls:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: omarcosdecastro/repokeel
+          ref: 1455405ebf1f81fe220e42442ed271b42dd36142
+          path: reader
+          persist-credentials: false
+      - name: Require rejection of changed findings, wrong language and incomplete scans
+        run: |
+          cp .github/workflows/actions-security.yml reader/.github/workflows/
+          cp validation/actions-codeql.test.mjs reader/packages/cli/test/
+          node --test reader/packages/cli/test/actions-codeql.test.mjs
